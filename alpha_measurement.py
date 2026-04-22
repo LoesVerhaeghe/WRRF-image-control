@@ -34,7 +34,7 @@ print("User defined parameters loaded: ", usr_vals)
 
 # GET INTERMEDIATE DATA STORED LOCALLY
 try:    
-    stored_vals = pd.read_csv(path_intermData+'intermDataImageCtrl_SRT'+'.csv', sep=',')
+    stored_vals = pd.read_csv(path_intermData+'intermDataImageCtrl_DO'+'.csv', sep=',')
     stored_vals.set_index('datetime', drop=True, inplace=True)
     # save last stored values
     DOsp_1  = stored_vals['DOsp_1'].iloc[-1]
@@ -87,26 +87,17 @@ except FileNotFoundError as e1:
     #     stored_vals.to_csv(f, header=True)
     # print("Default values saved.")
 
-#%%
-### get data from datEAUbase -> initialize connection
+
+# temporary: read images from local folder
 
 
-### read in images from datEAUbase
+
+#%% 
+
+# turn aeration off until DO < 0.5 mg/L for 3 minute
+
+# set aeration to predefined L/min
+
+# if DO changes less than 0.1 mg/L for 5 minutes: go back to previous DO setpoint or try other flowrate
 
 
-#%%
-### load model
-
-### make predictions
-# kLa, settling params, floc/filament abundance
-
-### maybe: compare to previous predictions
-
-### control decision model
-
-### safety constraints
-
-### apply u control action (setpoint)
-
-### save data  (setpoints, predictions)
-# %%
