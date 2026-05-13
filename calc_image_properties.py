@@ -57,93 +57,87 @@ def predict_full_image(model, image_np, device, val_transform=val_transform, til
 
     return final_mask
 
-### read dataset
+def calculate_properties(folder_dir, model, device, val_transform=val_transform):
+    '''Calculate properties of flocs and filaments from segmented images.'''
 
-folder_dir='data/pilEAUte/all_images/2024-02-06/basin5/10x'
-all_image_paths=[]
-for image in listdir(folder_dir):
-    image_path=f'{folder_dir}/{image}'
-    all_image_paths.append(image_path)
+    ## read in all image paths
+    all_image_paths=[]
+    for image in listdir(folder_dir):
+        image_path=f'{folder_dir}/{image}'
+        all_image_paths.append(image_path)
 
-device = torch.device("cpu")
-model_path = 'outputs/trained_SegFormer.pt'
-model = torch.load(model_path, map_location=device)
-model.eval()
+    ## generate masks for all images
+    all_masks=[]
+    with torch.no_grad():
+        for image_path in all_image_paths:
+            image = np.array(Image.open(image_path).convert("RGB"))
 
-### segment all images
+            pred_np = predict_full_image(model, 
+                                        image, 
+                                        device, 
+                                        val_transform=val_transform, 
+                                        tile_size=512, 
+                                        overlap=128, 
+                                        num_classes=3)
+            all_masks.append(pred_np)
 
-all_masks=[]
-with torch.no_grad():
-    for image_path in all_image_paths:
-        image = np.array(Image.open(image_path).convert("RGB"))
+    ### calculate properties per segmented image
+    all_metrics=[]
+    for mask in all_masks:
+        floc_mask = (mask == 1)
+        filament_mask = (mask == 2)
 
-        pred_np = predict_full_image(model, 
-                                     image, 
-                                     device, 
-                                     val_transform=val_transform, 
-                                     tile_size=512, 
-                                     overlap=128, 
-                                     num_classes=3)
-        all_masks.append(pred_np)
+        # calculate floc properties:
+        floc_mask = morphology.remove_small_objects(floc_mask, max_size=50) 
+        labeled_flocs = measure.label(floc_mask)   #Label connected regions of an integer array
+        floc_regions = measure.regionprops(labeled_flocs) #Measure properties of labeled image regions
 
+        total_floc_area = np.sum(floc_mask)
 
-### calculate properties per segmented image
-all_metrics=[]
-for mask in all_masks:
-    floc_mask = (mask == 1)
-    filament_mask = (mask == 2)
+        areas = []
+        circularities = []
 
-    # calculate floc properties:
-    floc_mask = morphology.remove_small_objects(floc_mask, min_size=50) 
-    labeled_flocs = measure.label(floc_mask)   #Label connected regions of an integer array
-    floc_regions = measure.regionprops(labeled_flocs) #Measure properties of labeled image regions
+        for r in floc_regions: # for every floc
+            if r.perimeter_crofton  <= 0:
+                continue
+            area = r.area #number of pixels of the region scaled by pixel area
+            perimeter = r.perimeter_crofton   #approximates the contour as a line through the centers of border pixels using a 4-connectivity.
 
-    total_floc_area = np.sum(floc_mask)
+            circularity = 4 * np.pi * area / (perimeter ** 2) #how closely a shape matches a perfect circle
 
-    areas = []
-    circularities = []
-    aspect_ratios = []
+            areas.append(area)
+            circularities.append(circularity)
 
-    for r in floc_regions: # for every floc
-        if r.perimeter_crofton  <= 0:
-            continue
-        area = r.area #number of pixels of the region scaled by pixel area
-        perimeter = r.perimeter_crofton   #approximates the contour as a line through the centers of border pixels using a 4-connectivity.
+        # calculate filament properties:
 
-        circularity = 4 * np.pi * area / (perimeter ** 2) #how closely a shape matches a perfect circle
+        skeleton = skeletonize(filament_mask)
 
-        areas.append(area)
-        circularities.append(circularity)
+        total_filament_length = np.sum(skeleton)
+        total_filament_area = np.sum(filament_mask)
 
-    # calculate filament properties:
+        labeled_filaments = measure.label(skeleton)
+        filament_regions = measure.regionprops(labeled_filaments)
+        filament_lengths = []
+        for r in filament_regions:
+            length = r.area  # number of skeleton pixels
+            filament_lengths.append(length)
 
-    skeleton = skeletonize(filament_mask)
+        ## summarize all metrics
+        image_area = mask.size
 
-    total_filament_length = np.sum(skeleton)
-    total_filament_area = np.sum(filament_mask)
+        metrics = {
+            "num_flocs": len(areas),
+            "mean_floc_area": np.mean(areas) if areas else 0,
+            "mean_circularity": np.mean(circularities) if circularities else 0,
+            "total_filament_length": total_filament_length,
+            "mean_filament_length": np.mean(filament_lengths) if filament_lengths else 0,
+            "filament_to_floc_ratio": total_filament_area / total_floc_area if total_floc_area > 0 else 0,
+            "floc_area_fraction": total_floc_area / image_area,
+        }
+        all_metrics.append(metrics)
 
-    labeled_filaments = measure.label(skeleton)
-    filament_regions = measure.regionprops(labeled_filaments)
-    filament_lengths = []
-    for r in filament_regions:
-        length = r.area  # number of skeleton pixels
-        filament_lengths.append(length)
+    # calculate average properties
+    import pandas as pd
+    df=pd.DataFrame(all_metrics)
 
-    ## summarize all metrics
-    image_area = mask.size
-
-    metrics = {
-        "num_flocs": len(areas),
-        "mean_floc_area": np.mean(areas) if areas else 0,
-        "mean_circularity": np.mean(circularities) if circularities else 0,
-        "total_filament_length": total_filament_length,
-        "mean_filament_length": np.mean(filament_lengths) if filament_lengths else 0,
-        "filament_to_floc_ratio": total_filament_area / total_floc_area if total_floc_area > 0 else 0,
-        "floc_area_fraction": total_floc_area / image_area,
-    }
-    all_metrics.append(metrics)
-
-
-# calculate average properties
-import pandas as pd
-df=pd.DataFrame(all_metrics)
+    return df
